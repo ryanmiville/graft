@@ -164,11 +164,13 @@ fn repositories(s: &AppState, t: &GitTheme) -> El {
         by_group.entry(repo.group_name()).or_default().push(repo);
     }
 
-    // GitHub.com first, enterprise hosts alphabetically, and local repositories last.
+    // GitHub.com, then GitLab.com, then self-hosted servers alphabetically, local repos last.
     let other = by_group.remove("Other");
     let mut ordered: Vec<(String, Vec<&Repository>)> = Vec::new();
-    if let Some(group) = by_group.remove("GitHub.com") {
-        ordered.push(("GitHub.com".to_string(), group));
+    for public in ["GitHub.com", "GitLab.com"] {
+        if let Some(group) = by_group.remove(public) {
+            ordered.push((public.to_string(), group));
+        }
     }
     ordered.extend(by_group);
     if let Some(group) = other {
@@ -730,7 +732,7 @@ fn pull_request_list(s: &AppState, t: &GitTheme) -> El {
         t,
         "pull-request-foldout-filter",
         &s.branch_filter,
-        "Filter pull requests",
+        format!("Filter {}s", s.ui_forge().pr_noun_lower()),
         |s: &mut AppState| &mut s.branch_filter,
     )
     .autofocus();
@@ -792,7 +794,7 @@ fn tab_bar(s: &AppState, t: &GitTheme) -> El {
         .child(tab_item(
             t,
             "branch-tab-pull-requests",
-            "Pull Requests",
+            &format!("{}s", s.ui_forge().pr_noun()),
             Some(s.pull_requests.len()),
             !branches,
             BranchFoldoutTab::PullRequests,
@@ -1041,8 +1043,11 @@ fn pull_request_row(s: &AppState, t: &GitTheme, pr: &PullRequest) -> El {
         .child(title)
         .child(
             text(format!(
-                "#{} opened by {} · {}",
-                pr.number, pr.author_login, pr.updated_at
+                "{}{} opened by {} · {}",
+                s.ui_forge().pr_sigil(),
+                pr.number,
+                pr.author_login,
+                pr.updated_at
             ))
             .font(FONT_SM)
             .color(t.text_secondary)

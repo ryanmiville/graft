@@ -911,6 +911,7 @@ fn run_command(
         }
         BgCommand::CheckoutPullRequest {
             repo_path,
+            kind,
             number,
             head_ref,
             head_sha,
@@ -920,12 +921,16 @@ fn run_command(
                 events,
                 branch_ops::checkout_pull_request(
                     &repo_path,
+                    kind,
                     number,
                     &head_ref,
                     &head_sha,
                     head_repo_clone_url.as_deref(),
                 ),
-                "Checked out pull request",
+                match kind {
+                    ForgeKind::GitHub => "Checked out pull request",
+                    ForgeKind::GitLab => "Checked out merge request",
+                },
             );
         }
         BgCommand::IgnorePattern { repo_path, pattern } => {
@@ -1143,14 +1148,11 @@ fn run_command(
             }
         }
         BgCommand::AuthenticateAccount {
+            kind,
             endpoint,
             token,
             is_enterprise,
-        } => match forge::forge(ForgeKind::GitHub).authenticate_token(
-            &endpoint,
-            &token,
-            is_enterprise,
-        ) {
+        } => match forge::forge(kind).authenticate_token(&endpoint, &token, is_enterprise) {
             Ok(account) => events.send(BgEvent::AccountDiscovered(account)),
             Err(err) => events.send(failure(&err)),
         },

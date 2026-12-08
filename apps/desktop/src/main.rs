@@ -96,7 +96,99 @@ const SCENES: &[SceneEntry] = &[
         s.load_demo_fixture(true);
         s.dialog = Dialog::KeyboardShortcuts;
     }),
+    ("gitlab-no-changes", |s| {
+        load_gitlab_fixture(s);
+        s.status.files.clear();
+        s.active_change_path = None;
+        s.active_diff = None;
+    }),
+    ("gitlab-mr-foldout", |s| {
+        load_gitlab_fixture(s);
+        s.foldout = Foldout::Branches;
+        s.branch_foldout_tab = state::BranchFoldoutTab::PullRequests;
+    }),
+    ("gitlab-checks", |s| {
+        load_gitlab_fixture(s);
+        s.dialog = Dialog::PrChecks { pr_number: 42 };
+    }),
+    ("gitlab-repo-foldout", |s| {
+        load_gitlab_fixture(s);
+        s.foldout = Foldout::Repositories;
+    }),
+    ("gitlab-accounts", |s| {
+        load_gitlab_fixture(s);
+        s.auth_forge = ForgeKind::GitLab;
+        s.dialog = Dialog::Preferences { tab: SettingsTab::Accounts };
+    }),
+    ("gitlab-clone", |s| {
+        load_gitlab_fixture(s);
+        s.remote_repos = vec![RemoteRepoInfo {
+            full_name: "anomalyco/platform/graft".into(),
+            owner: "anomalyco/platform".into(),
+            name: "graft".into(),
+            description: None,
+            clone_url: "https://gitlab.com/anomalyco/platform/graft.git".into(),
+            ssh_url: "git@gitlab.com:anomalyco/platform/graft.git".into(),
+            html_url: "https://gitlab.com/anomalyco/platform/graft".into(),
+            is_private: true,
+            is_fork: false,
+            default_branch: "main".into(),
+            updated_at: String::new(),
+        }];
+        s.dialog = Dialog::CloneRepository {
+            tab: state::CloneTab::GitLab,
+            selected_url: None,
+        };
+    }),
+    ("gitlab-publish", |s| {
+        load_gitlab_fixture(s);
+        s.publish_account = 1;
+        s.dialog = Dialog::PublishRepository { private: true };
+    }),
 ];
+
+/// The demo fixture with its first repository hosted on GitLab.com and a GitLab account signed
+/// in next to the GitHub one, for the `gitlab-*` scenes.
+fn load_gitlab_fixture(s: &mut AppState) {
+    s.load_demo_fixture(true);
+    if let Some(repo) = s.store.repositories.first_mut() {
+        repo.host = RepoHost::GitLab {
+            namespace: "anomalyco".into(),
+            name: "graft".into(),
+            self_managed_host: None,
+        };
+        repo.remote_url = Some("https://gitlab.com/anomalyco/graft.git".into());
+    }
+    s.store.repositories.push(Repository {
+        id: RepoId("gitlab.example.com/platform/infra".into()),
+        path: "/workspace/infra".into(),
+        name: "infra".into(),
+        host: RepoHost::GitLab {
+            namespace: "platform".into(),
+            name: "infra".into(),
+            self_managed_host: Some("gitlab.example.com".into()),
+        },
+        remote_url: Some("git@gitlab.example.com:platform/infra.git".into()),
+        ..s.store.repositories[0].clone()
+    });
+    s.store.accounts.push(GitAccount {
+        id: "gitlab:gitlab.com:7".into(),
+        login: "alexchen".into(),
+        name: "Alex Chen".into(),
+        email: "alex@example.com".into(),
+        endpoint: ForgeKind::GitLab.public_api_endpoint().into(),
+        avatar_url: None,
+        token: String::new(),
+        is_enterprise: false,
+        kind: ForgeKind::GitLab,
+    });
+    for pr in &mut s.pull_requests {
+        pr.html_url = format!("https://gitlab.com/anomalyco/graft/-/merge_requests/{}", pr.number);
+        for check in &mut pr.checks {
+            check.app_name = "GitLab CI · test".into();
+        }
+    }
+}
 
 fn init() -> AppState {
     AppState::new_empty()
@@ -186,7 +278,7 @@ fn run_command(s: &mut AppState, command: AppCommand) -> bool {
     let repo_id = repo.map(|r| r.id.clone());
     let has_repo = repo_id.is_some();
     let has_remote = repo.is_some_and(|r| r.remote_url.is_some());
-    let has_github = repo.is_some_and(|r| r.github_owner_repo().is_some());
+    let has_github = repo.is_some_and(|r| r.forge_repo().is_some());
     let has_changes = !s.status.files.is_empty();
     let idle = s.progress.is_none();
 
@@ -406,7 +498,7 @@ fn with_menus(app: App<AppState>) -> App<AppState> {
         command_item("Open in Terminal", "repository.open-terminal", Some("Repository"), Some("ctrl+backquote"), |s, _| {
             run_command(s, AppCommand::OpenInTerminal);
         }),
-        command_item("View on GitHub", "repository.view-on-github", Some("Repository"), Some("mod+shift+g"), |s, _| {
+        command_item("View Repository Online", "repository.view-on-github", Some("Repository"), Some("mod+shift+g"), |s, _| {
             run_command(s, AppCommand::ViewOnGitHub);
         }),
         MenuItem::separator().menu("Repository"),
@@ -564,7 +656,7 @@ fn empty_no_repositories(t: &theme::GitTheme) -> El {
         .child(rune::icon(&icons::REPO, 44.0).color(t.text_muted))
         .child(text("Let's get started!").font(theme::FONT_LG).color(t.text))
         .child(
-            text("Add a local Git repository, clone one from GitHub, or create a new repository.")
+            text("Add a local Git repository, clone one from GitHub or GitLab, or create a new repository.")
                 .font(theme::FONT_UI)
                 .color(t.text_secondary),
         )

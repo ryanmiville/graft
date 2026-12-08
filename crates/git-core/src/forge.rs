@@ -9,11 +9,11 @@
 
 use std::path::Path;
 
-use crate::github;
 use crate::model::{
-    AutocompleteItem, CheckRun, ForgeKind, ForgeRepo, GitAccount, GitError, PublishRepoOptions,
-    PullRequest, RemoteRepoInfo, Result,
+    AutocompleteItem, CheckRun, ForgeKind, ForgeRepo, GitAccount, PublishRepoOptions, PullRequest,
+    RemoteRepoInfo, Result,
 };
+use crate::{github, gitlab};
 
 /// Everything Graft asks of a forge. `owner` is a GitHub owner or a GitLab namespace (which
 /// may contain `/`).
@@ -185,58 +185,73 @@ impl Forge for GitHubForge {
     }
 }
 
-/// GitLab.com and self-managed GitLab. Web links work; the API calls are not written yet.
+/// GitLab.com and self-managed GitLab, backed by the `gitlab` module.
 pub struct GitLabForge;
-
-impl GitLabForge {
-    fn not_yet<T>(what: &str) -> Result<T> {
-        Err(GitError::Unsupported(format!(
-            "GitLab {what} is not supported yet"
-        )))
-    }
-}
 
 impl Forge for GitLabForge {
     fn kind(&self) -> ForgeKind {
         ForgeKind::GitLab
     }
 
-    fn authenticate_token(&self, _: &str, _: &str, _: bool) -> Result<GitAccount> {
-        Self::not_yet("sign-in")
+    fn authenticate_token(
+        &self,
+        endpoint: &str,
+        token: &str,
+        is_self_hosted: bool,
+    ) -> Result<GitAccount> {
+        gitlab::authenticate_token(endpoint, token, is_self_hosted)
     }
 
-    fn list_user_repos(&self, _: &GitAccount) -> Result<Vec<RemoteRepoInfo>> {
-        Self::not_yet("repository listing")
+    fn list_user_repos(&self, account: &GitAccount) -> Result<Vec<RemoteRepoInfo>> {
+        gitlab::list_user_repos(account)
     }
 
-    fn list_pull_requests(&self, _: &GitAccount, _: &str, _: &str) -> Result<Vec<PullRequest>> {
-        Self::not_yet("merge requests")
+    fn list_pull_requests(
+        &self,
+        account: &GitAccount,
+        owner: &str,
+        repo: &str,
+    ) -> Result<Vec<PullRequest>> {
+        gitlab::list_pull_requests(account, owner, repo)
     }
 
-    fn list_check_runs(&self, _: &GitAccount, _: &str, _: &str, _: &str) -> Result<Vec<CheckRun>> {
-        Self::not_yet("pipelines")
+    fn list_check_runs(
+        &self,
+        account: &GitAccount,
+        owner: &str,
+        repo: &str,
+        commit_sha: &str,
+    ) -> Result<Vec<CheckRun>> {
+        gitlab::list_check_runs(account, owner, repo, commit_sha)
     }
 
-    fn rerun_workflow(&self, _: &GitAccount, _: &str, _: &str, _: u64, _: bool) -> Result<()> {
-        Self::not_yet("pipeline retry")
+    fn rerun_workflow(
+        &self,
+        account: &GitAccount,
+        owner: &str,
+        repo: &str,
+        run_id: u64,
+        failed_only: bool,
+    ) -> Result<()> {
+        gitlab::rerun_workflow(account, owner, repo, run_id, failed_only)
     }
 
     fn publish_repository(
         &self,
-        _: &GitAccount,
-        _: &Path,
-        _: &PublishRepoOptions,
+        account: &GitAccount,
+        repo_path: &Path,
+        opts: &PublishRepoOptions,
     ) -> Result<String> {
-        Self::not_yet("publishing")
+        gitlab::publish_repository(account, repo_path, opts)
     }
 
     fn fetch_autocomplete_items(
         &self,
-        _: &GitAccount,
-        _: &str,
-        _: &str,
+        account: &GitAccount,
+        owner: &str,
+        repo: &str,
     ) -> Result<Vec<AutocompleteItem>> {
-        Self::not_yet("autocomplete")
+        gitlab::fetch_autocomplete_items(account, owner, repo)
     }
 
     fn web_repo_url(&self, repo: &ForgeRepo) -> String {

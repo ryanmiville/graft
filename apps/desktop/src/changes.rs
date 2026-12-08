@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 
 use git_core::{
-    AutocompleteItem, CoAuthor, FileChange, FileStatusKind, LineSelection, UndoCommitInfo, forge,
-    persist,
+    AutocompleteItem, CoAuthor, FileChange, FileStatusKind, ForgeKind, LineSelection,
+    UndoCommitInfo, forge, persist,
 };
 use rune::{
     Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, Mods, PointerPress, ScrollSpec, Transition,
@@ -86,13 +86,17 @@ pub fn no_changes_view(s: &AppState, t: &GitTheme) -> El {
         "File Manager"
     };
 
+    let forge = s.selected_forge();
+    let forge_name = forge.map_or("the remote", ForgeKind::display_name);
+    let pr_noun = forge.unwrap_or_default().pr_noun();
+
     if ahead > 0 {
         suggestions.push(Suggestion {
             key: "suggested-push",
             glyph: &icons::CLOUD_UPLOAD,
             title: "Push commits to the origin remote".into(),
             description: Some(format!(
-                "You have {ahead} local commit{} waiting to be pushed to GitHub.",
+                "You have {ahead} local commit{} waiting to be pushed to {forge_name}.",
                 if ahead == 1 { "" } else { "s" }
             )),
             menu: "Always available in the toolbar for local commits or",
@@ -133,11 +137,15 @@ pub fn no_changes_view(s: &AppState, t: &GitTheme) -> El {
         suggestions.push(Suggestion {
             key: "suggested-view-pr",
             glyph: &icons::GIT_PULL_REQUEST,
-            title: format!("Pull request #{} is open for {branch}", pr.number),
+            title: format!(
+                "{pr_noun} {}{} is open for {branch}",
+                forge.unwrap_or_default().pr_sigil(),
+                pr.number
+            ),
             description: Some(pr.title.clone()),
             menu: "Branch menu",
             shortcut: None,
-            button: "View Pull Request".into(),
+            button: format!("View {pr_noun}"),
             primary: false,
             action: Box::new(move |_s: &mut AppState| open_external_url(&url)),
         });
@@ -145,13 +153,13 @@ pub fn no_changes_view(s: &AppState, t: &GitTheme) -> El {
         suggestions.push(Suggestion {
             key: "suggested-create-pr",
             glyph: &icons::GIT_PULL_REQUEST,
-            title: "Create a Pull Request from your current branch".into(),
+            title: format!("Create a {pr_noun} from your current branch"),
             description: Some(format!(
-                "The {branch} branch is ready to be reviewed on GitHub."
+                "The {branch} branch is ready to be reviewed on {forge_name}."
             )),
             menu: "Branch menu",
             shortcut: None,
-            button: "Create Pull Request".into(),
+            button: format!("Create {pr_noun}"),
             primary: false,
             action: Box::new(move |_s: &mut AppState| open_external_url(&url)),
         });
@@ -214,18 +222,15 @@ pub fn no_changes_view(s: &AppState, t: &GitTheme) -> El {
         }),
     });
 
-    if s.selected_repo()
-        .and_then(|repo| repo.github_owner_repo())
-        .is_some()
-    {
+    if forge.is_some() {
         suggestions.push(Suggestion {
             key: "suggested-github",
             glyph: &icons::LINK_EXTERNAL,
-            title: "Open the repository page on GitHub in your browser".into(),
+            title: format!("Open the repository page on {forge_name} in your browser"),
             description: None,
             menu: "Repository menu or",
             shortcut: Some(if mac { "⇧⌘G" } else { "Ctrl+Shift+G" }),
-            button: "View on GitHub".into(),
+            button: format!("View on {forge_name}"),
             primary: false,
             action: Box::new(|s: &mut AppState| {
                 s.execute_context_action(ContextMenuAction::ViewRepoOnGitHub)

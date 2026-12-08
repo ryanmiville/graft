@@ -185,7 +185,7 @@ pub fn view(s: &AppState, t: &GitTheme, titlebar_inset: f32) -> El {
             branch_active,
         ));
     if let Some(pr) = s.active_pr() {
-        branch_button = branch_button.child(pr_pill(t, pr.number, pr.ci_status));
+        branch_button = branch_button.child(pr_pill(t, s.ui_forge().pr_sigil(), pr.number, pr.ci_status));
     }
     branch_button = branch_button.child(chevron(t, branch_active));
     if branch_drag_target {
@@ -438,7 +438,7 @@ fn quick_action(t: &GitTheme, key: &str, glyph: &'static Icon) -> El {
 }
 
 /// GitHub Desktop's PR badge: #number with the combined CI status, opening the checks popover.
-fn pr_pill(t: &GitTheme, number: u64, status: Option<CheckStatus>) -> El {
+fn pr_pill(t: &GitTheme, sigil: &str, number: u64, status: Option<CheckStatus>) -> El {
     let mut pill = row()
         .key("toolbar-pr")
         .h(20.0)
@@ -455,7 +455,7 @@ fn pr_pill(t: &GitTheme, number: u64, status: Option<CheckStatus>) -> El {
             s.dialog = Dialog::PrChecks { pr_number: number };
         })
         .child(
-            text(format!("#{number}"))
+            text(format!("{sigil}{number}"))
                 .font(FONT_SM_NUM)
                 .color(t.toolbar_text),
         );
@@ -511,6 +511,7 @@ pub fn open_publish_repository(s: &mut AppState) {
     s.modal_field_1.replace_text(name);
     s.foldout = Foldout::None;
     s.context_menu = None;
+    s.publish_account = 0;
     s.dialog = Dialog::PublishRepository { private: true };
 }
 
@@ -556,7 +557,7 @@ fn repository_menu(s: &AppState, x: f32, y: f32) -> Option<ContextMenuState> {
     let repo = s.selected_repo()?;
     let id = repo.id.clone();
     let has_alias = repo.alias.is_some();
-    let has_github = repo.github_owner_repo().is_some();
+    let hosted = repo.forge_repo().map(|hosted| hosted.kind);
     let missing = repo.missing;
     let editor = s.selected_editor().map(|e| e.name.clone());
     let shell = s.selected_shell().map(|e| e.name.clone());
@@ -586,8 +587,8 @@ fn repository_menu(s: &AppState, x: f32, y: f32) -> Option<ContextMenuState> {
         ),
         ContextMenuItem::Separator,
         menu_item(
-            "View on GitHub",
-            has_github,
+            format!("View on {}", hosted.unwrap_or_default().display_name()),
+            hosted.is_some(),
             false,
             ContextMenuAction::ViewRepoOnGitHub,
         ),
@@ -630,7 +631,8 @@ fn repository_menu(s: &AppState, x: f32, y: f32) -> Option<ContextMenuState> {
 fn sync_menu(s: &AppState, x: f32, y: f32) -> ContextMenuState {
     let repo = s.selected_repo();
     let has_remote = repo.is_some_and(|r| r.remote_url.is_some());
-    let has_github = repo.is_some_and(|r| r.github_owner_repo().is_some());
+    let hosted = repo.and_then(|r| r.forge_repo()).map(|hosted| hosted.kind);
+    let forge_name = hosted.unwrap_or_default().display_name();
 
     ContextMenuState {
         x,
@@ -662,14 +664,14 @@ fn sync_menu(s: &AppState, x: f32, y: f32) -> ContextMenuState {
             ),
             ContextMenuItem::Separator,
             menu_item(
-                "View on GitHub",
-                has_github,
+                format!("View on {forge_name}"),
+                hosted.is_some(),
                 false,
                 ContextMenuAction::ViewRepoOnGitHub,
             ),
             menu_item(
-                "Create Issue on GitHub",
-                has_github,
+                format!("Create Issue on {forge_name}"),
+                hosted.is_some(),
                 false,
                 ContextMenuAction::CreateIssueOnGitHub,
             ),

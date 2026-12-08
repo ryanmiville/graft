@@ -13,11 +13,12 @@ Mirrors GitHub Desktop's 1:1 layout and workflow (50px toolbar, Changes/History 
 - **Virtualized diff viewer:** Unified and Split (side-by-side) modes, 80-language syntax highlighting (`rune-kit`), word-level intra-line diff highlights, hide whitespace, expandable context, Image Diff (2-Up, Swipe, Onion Skin, Difference), binary/submodule/large-file guards.
 - **History & commit rewriting:** Virtualized commit list, full-history search, Compare to branch (Behind / Ahead), 3-column commit details, drag-to-squash / reorder / cherry-pick, revert, reset (soft/mixed/hard), detached checkout, and tags.
 - **Branches, Worktrees & GitHub:** Branch CRUD, `git merge-tree` live conflict preview, merge / squash-merge / rebase, conflict resolver (Open in Editor / Use Ours / Use Theirs / Continue / Abort), full Git Worktrees (list, create, switch, rename, lock/unlock, delete, prune), Pull Requests & CI Check Runs (with workflow re-run), and `gh` CLI / PAT / GitHub Enterprise authentication.
+- **GitLab:** GitLab.com and self-managed GitLab (personal access token with the `api` scope): clone from your projects, Merge Requests with pipeline jobs as checks (retry failed or all), MR checkout via `refs/merge-requests`, publish to your namespace or a group, `#` issue / `@` member autocomplete, and nested subgroup remotes.
 - **Cross-platform:** macOS (native traffic lights), Windows (custom rounded caption buttons), Linux (GNOME-style header controls), plus platform-native editor, terminal, clipboard, file manager, and Trash integrations.
 
 ## Workspace layout
 
-- `crates/git-core` — Pure Rust Git subprocess engine (`git_exec`, `status`, `diff`, `history`, `branch_ops`, `commit_ops`, `remote_ops`, `github`, `persist`, `model`).
+- `crates/git-core` — Pure Rust Git subprocess engine (`git_exec`, `status`, `diff`, `history`, `branch_ops`, `commit_ops`, `remote_ops`, `forge` (provider trait), `github`, `gitlab`, `persist`, `model`).
 - `apps/desktop` — Native Rune desktop UI (`main`, `state`, `theme`, `icons`, `toolbar`, `foldouts`, `changes`, `history`, `diff_view`, `dialogs`, `worker`).
 
 ## Building

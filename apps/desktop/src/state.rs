@@ -111,6 +111,7 @@ pub enum CloneTab {
     #[default]
     GitHubCom,
     Enterprise,
+    GitLab,
     Url,
 }
 
@@ -441,6 +442,7 @@ pub enum BgCommand {
     DiscardAll { repo_path: PathBuf },
     CheckoutPullRequest {
         repo_path: PathBuf,
+        kind: ForgeKind,
         number: u64,
         head_ref: String,
         head_sha: String,
@@ -478,7 +480,7 @@ pub enum BgCommand {
         user_email: String,
     },
     DiscoverGitHubAccount,
-    AuthenticateAccount { endpoint: String, token: String, is_enterprise: bool },
+    AuthenticateAccount { kind: ForgeKind, endpoint: String, token: String, is_enterprise: bool },
     FetchRemoteRepos { account: GitAccount },
     FetchPullRequests { account: GitAccount, owner: String, repo: String },
     FetchCheckRuns { account: GitAccount, owner: String, repo: String, sha: String },
@@ -593,6 +595,10 @@ pub struct AppState {
     pub branch_filter: TextEdit,
     pub worktree_filter: TextEdit,
     pub clone_filter: TextEdit,
+    /// Forge picked in Preferences › Accounts for the next token sign-in.
+    pub auth_forge: ForgeKind,
+    /// Index into `store.accounts` of the account Publish Repository will use.
+    pub publish_account: usize,
     pub modal_field_1: TextEdit,
     pub modal_field_2: TextEdit,
     pub modal_field_3: TextEdit,
@@ -694,6 +700,8 @@ impl AppState {
             branch_filter: TextEdit::new(""),
             worktree_filter: TextEdit::new(""),
             clone_filter: TextEdit::new(""),
+            auth_forge: ForgeKind::GitHub,
+            publish_account: 0,
             modal_field_1: TextEdit::new(""),
             modal_field_2: TextEdit::new(""),
             modal_field_3: TextEdit::new(""),
@@ -752,6 +760,16 @@ impl AppState {
             .current_branch
             .as_deref()
             .unwrap_or(if self.status.is_detached { "detached HEAD" } else { "main" })
+    }
+
+    /// Forge hosting the selected repository, if it is hosted on one Graft supports.
+    pub fn selected_forge(&self) -> Option<ForgeKind> {
+        self.selected_repo()?.forge_repo().map(|hosted| hosted.kind)
+    }
+
+    /// Forge to word the UI for: the selected repository's, else GitHub.
+    pub fn ui_forge(&self) -> ForgeKind {
+        self.selected_forge().unwrap_or_default()
     }
 
     pub fn active_pr(&self) -> Option<&PullRequest> {
@@ -948,6 +966,29 @@ impl AppState {
         } else {
             let mut public = accounts.clone().filter(|a| !a.is_enterprise);
             public.next().or_else(|| accounts.next())
+        }
+    }
+
+    /// The account whose repositories a Clone dialog tab lists.
+    pub fn clone_tab_account(&self, tab: CloneTab) -> Option<&GitAccount> {
+        let mut accounts = self.store.accounts.iter();
+        match tab {
+            CloneTab::GitHubCom => accounts.find(|a| a.kind == ForgeKind::GitHub && !a.is_enterprise),
+            CloneTab::Enterprise => accounts.find(|a| a.kind == ForgeKind::GitHub && a.is_enterprise),
+            CloneTab::GitLab => accounts.find(|a| a.kind == ForgeKind::GitLab),
+            CloneTab::Url => None,
+        }
+    }
+
+    /// Show a Clone dialog tab and load the repositories of the account behind it.
+    pub fn open_clone_tab(&mut self, tab: CloneTab, selected_url: Option<String>) {
+        let switching = !matches!(self.dialog, Dialog::CloneRepository { tab: current, .. } if current == tab);
+        self.dialog = Dialog::CloneRepository { tab, selected_url };
+        if switching {
+            self.remote_repos.clear();
+            if let Some(account) = self.clone_tab_account(tab).cloned() {
+                self.send_bg(BgCommand::FetchRemoteRepos { account });
+            }
         }
     }
 
@@ -1348,6 +1389,7 @@ impl AppState {
                     self.foldout = Foldout::None;
                     self.send_bg(BgCommand::CheckoutPullRequest {
                         repo_path: p,
+                        kind: self.ui_forge(),
                         number,
                         head_ref,
                         head_sha,
@@ -1419,10 +1461,12 @@ impl AppState {
                 self.foldout = Foldout::None;
                 self.modal_field_1.clear();
                 self.modal_field_2.replace_text(self.store.prefs.clone_base_dir.to_string_lossy().to_string());
-                self.dialog = Dialog::CloneRepository { tab: CloneTab::GitHubCom, selected_url: None };
-                if let Some(acc) = self.active_account().cloned() {
-                    self.send_bg(BgCommand::FetchRemoteRepos { account: acc });
-                }
+                // Open on the first tab with a signed-in account behind it.
+                let tab = [CloneTab::GitHubCom, CloneTab::Enterprise, CloneTab::GitLab]
+                    .into_iter()
+                    .find(|tab| self.clone_tab_account(*tab).is_some())
+                    .unwrap_or(CloneTab::GitHubCom);
+                self.open_clone_tab(tab, None);
             }
             ContextMenuAction::OpenCreateRepoDialog => {
                 self.foldout = Foldout::None;

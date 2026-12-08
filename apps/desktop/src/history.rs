@@ -816,10 +816,8 @@ fn commit_row(
                 .map(|commit| commit.is_unpushed)
                 .unwrap_or(false);
         let multi = s.selected_commit_shas.len() > 1 && selection_contiguous(s);
-        let on_github = s
-            .selected_repo()
-            .and_then(|repo| repo.github_owner_repo())
-            .is_some();
+        let hosted = s.selected_forge();
+        let view_label = format!("View on {}", hosted.unwrap_or_default().display_name());
         let selected = s.selected_commit_shas.clone();
         let sha = menu_sha.clone();
         s.context_menu = Some(ContextMenuState {
@@ -878,8 +876,8 @@ fn commit_row(
                     ContextMenuAction::CopyCommitSha(sha.clone()),
                 ),
                 menu_item(
-                    "View on GitHub",
-                    on_github,
+                    &view_label,
+                    hosted.is_some(),
                     ContextMenuAction::ViewCommitOnGitHub(sha),
                 ),
             ],

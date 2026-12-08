@@ -754,19 +754,18 @@ fn clone_repository(s: &AppState, t: &GitTheme, tab: CloneTab, selected_url: Opt
         let key = match target {
             CloneTab::GitHubCom => "clone-tab-github",
             CloneTab::Enterprise => "clone-tab-enterprise",
+            CloneTab::GitLab => "clone-tab-gitlab",
             CloneTab::Url => "clone-tab-url",
         };
         dialog_tab(t, key, label, tab == target).on_press(move |s: &mut AppState| {
-            s.dialog = Dialog::CloneRepository {
-                tab: target,
-                selected_url: url.clone(),
-            };
+            s.open_clone_tab(target, url.clone());
         })
     };
 
     let description = match tab {
         CloneTab::GitHubCom => "Clone a repository from GitHub.com to your local machine.",
         CloneTab::Enterprise => "Clone a repository from GitHub Enterprise to your local machine.",
+        CloneTab::GitLab => "Clone a repository from GitLab to your local machine.",
         CloneTab::Url => "Clone a repository by URL to your local machine.",
     };
 
@@ -777,6 +776,7 @@ fn clone_repository(s: &AppState, t: &GitTheme, tab: CloneTab, selected_url: Opt
             .border_sides([0.0, 0.0, 1.0, 0.0], t.border)
             .child(clone_tab(CloneTab::GitHubCom, "GitHub.com"))
             .child(clone_tab(CloneTab::Enterprise, "Enterprise"))
+            .child(clone_tab(CloneTab::GitLab, "GitLab"))
             .child(clone_tab(CloneTab::Url, "URL")),
     );
 
@@ -821,12 +821,12 @@ fn clone_repository(s: &AppState, t: &GitTheme, tab: CloneTab, selected_url: Opt
                 stick_bottom: false,
             });
         if repos.is_empty() {
-            list = list.child(
-                text("No repositories found.")
-                    .font(FONT_UI)
-                    .color(t.text_muted)
-                    .padding(8.0),
-            );
+            let message = if s.clone_tab_account(tab).is_some() {
+                "No repositories found."
+            } else {
+                "Sign in under Preferences › Accounts to see your repositories here."
+            };
+            list = list.child(text(message).font(FONT_UI).color(t.text_muted).padding(8.0));
         }
         for repo in repos {
             let on = selected_url == Some(repo.clone_url.as_str());
@@ -1155,7 +1155,13 @@ fn publish_repository(s: &AppState, t: &GitTheme, private: bool) -> El {
         .selected_repo()
         .map(|r| r.name.clone())
         .unwrap_or_default();
-    let can_publish = s.active_account().is_some();
+    let account = s
+        .store
+        .accounts
+        .get(s.publish_account)
+        .or_else(|| s.store.accounts.first());
+    let can_publish = account.is_some();
+    let destination = account.map_or("GitHub or GitLab", |a| a.kind.display_name());
     let name = if s.modal_field_1.text.trim().is_empty() {
         repo_name.clone()
     } else {
@@ -1169,7 +1175,10 @@ fn publish_repository(s: &AppState, t: &GitTheme, private: bool) -> El {
     };
 
     let mut body = dialog_body()
-        .child(dialog_subtitle(t, "Publish this repository to GitHub."))
+        .child(dialog_subtitle(
+            t,
+            &format!("Publish this repository to {destination}."),
+        ))
         .child(form_field(
             t,
             "Name",
@@ -1199,10 +1208,24 @@ fn publish_repository(s: &AppState, t: &GitTheme, private: bool) -> El {
             private,
             private_toggle,
         ));
+    if s.store.accounts.len() > 1 {
+        let mut accounts = col().w_full().gap(4.0);
+        for (index, account) in s.store.accounts.iter().enumerate() {
+            accounts = accounts.child(radio_row(
+                t,
+                &format!("publish-account-{index}"),
+                format!("{} on {}", account.login, account_server_label(account)),
+                None,
+                index == s.publish_account,
+                move |s: &mut AppState| s.publish_account = index,
+            ));
+        }
+        body = body.child(form_field(t, "Account", accounts));
+    }
     if !can_publish {
         body = body.child(hint_text(
             t,
-            "Sign in to GitHub to publish this repository.",
+            "Sign in to GitHub or GitLab in Preferences › Accounts to publish this repository.",
         ));
     }
 
@@ -1217,7 +1240,13 @@ fn publish_repository(s: &AppState, t: &GitTheme, private: bool) -> El {
                     "Publish Repository",
                     can_publish && !name.is_empty(),
                     move |s: &mut AppState, _| {
-                        let Some(account) = s.active_account().cloned() else {
+                        let Some(account) = s
+                            .store
+                            .accounts
+                            .get(s.publish_account)
+                            .or_else(|| s.store.accounts.first())
+                            .cloned()
+                        else {
                             return;
                         };
                         let Some(repo_path) = s.active_repo_path() else {
@@ -3234,16 +3263,51 @@ fn preferences(s: &AppState, t: &GitTheme, tab: SettingsTab) -> El {
                 .gap(10.0)
                 .child(section_title(t, "Signed in"));
             if s.store.accounts.is_empty() {
-                column = column.child(hint_text(t, "No GitHub accounts are signed in yet."));
+                column = column.child(hint_text(t, "No accounts are signed in yet."));
             }
             for account in &s.store.accounts {
                 column = column.child(account_card(t, account));
             }
             let token_ready = !s.modal_textarea.text.trim().is_empty();
+            let auth_forge = s.auth_forge;
+            let forge_choice = |kind: ForgeKind, hint: &str| {
+                radio_row(
+                    t,
+                    &format!("prefs-auth-forge-{}", kind.display_name().to_lowercase()),
+                    kind.display_name().to_string(),
+                    Some(hint.to_string()),
+                    auth_forge == kind,
+                    move |s: &mut AppState| s.auth_forge = kind,
+                )
+            };
+            let (token_placeholder, token_hint) = match auth_forge {
+                ForgeKind::GitHub => (
+                    "ghp_…",
+                    "Needs the repo, read:org and workflow scopes. For GitHub Enterprise, enter \
+                     your server's API address.",
+                ),
+                ForgeKind::GitLab => (
+                    "glpat-…",
+                    "Needs the api scope. For self-managed GitLab, enter your server's address.",
+                ),
+            };
             column
                 .child(h_divider_keyed(t, "prefs-accounts-divider"))
                 .child(section_title(t, "Add an account"))
                 .child(
+                    col()
+                        .w_full()
+                        .gap(4.0)
+                        .child(forge_choice(ForgeKind::GitHub, "GitHub.com or Enterprise"))
+                        .child(forge_choice(
+                            ForgeKind::GitLab,
+                            "GitLab.com or self-managed",
+                        )),
+                )
+                .child(if auth_forge != ForgeKind::GitHub {
+                    // The gh CLI import only knows github.com.
+                    el().w(0.0).h(0.0)
+                } else {
                     row()
                         .w_full()
                         .gap(10.0)
@@ -3262,8 +3326,8 @@ fn preferences(s: &AppState, t: &GitTheme, tab: SettingsTab) -> El {
                             hint_text(t, "Uses the token gh auth login stored for github.com.")
                                 .grow(1.0)
                                 .min_w(0.0),
-                        ),
-                )
+                        )
+                })
                 .child(form_field(
                     t,
                     "Server",
@@ -3271,7 +3335,7 @@ fn preferences(s: &AppState, t: &GitTheme, tab: SettingsTab) -> El {
                         t,
                         "prefs-auth-endpoint",
                         &s.modal_field_3,
-                        GITHUB_API,
+                        auth_forge.public_api_endpoint(),
                         |s: &mut AppState| &mut s.modal_field_3,
                     ),
                 ))
@@ -3282,7 +3346,7 @@ fn preferences(s: &AppState, t: &GitTheme, tab: SettingsTab) -> El {
                         t,
                         "prefs-auth-token",
                         &s.modal_textarea,
-                        "ghp_…",
+                        token_placeholder,
                         |s: &mut AppState| &mut s.modal_textarea,
                     ),
                 ))
@@ -3291,15 +3355,7 @@ fn preferences(s: &AppState, t: &GitTheme, tab: SettingsTab) -> El {
                         .w_full()
                         .gap(10.0)
                         .center_y()
-                        .child(
-                            hint_text(
-                                t,
-                                "Needs the repo, read:org and workflow scopes. For GitHub \
-                                 Enterprise, enter your server's API address.",
-                            )
-                            .grow(1.0)
-                            .min_w(0.0),
-                        )
+                        .child(hint_text(t, token_hint).grow(1.0).min_w(0.0))
                         .child(theme::primary_button(
                             t,
                             "prefs-sign-in-token",
@@ -3310,14 +3366,20 @@ fn preferences(s: &AppState, t: &GitTheme, tab: SettingsTab) -> El {
                                 if token.is_empty() {
                                     return;
                                 }
+                                let kind = s.auth_forge;
+                                let public = kind.public_api_endpoint();
                                 let typed = s.modal_field_3.text.trim();
-                                let endpoint = if typed.is_empty() {
-                                    GITHUB_API.to_string()
+                                let mut endpoint = if typed.is_empty() {
+                                    public.to_string()
                                 } else {
                                     typed.trim_end_matches('/').to_string()
                                 };
-                                let is_enterprise = endpoint != GITHUB_API;
+                                if kind == ForgeKind::GitLab {
+                                    endpoint = gitlab::normalize_endpoint(&endpoint);
+                                }
+                                let is_enterprise = endpoint != public;
                                 s.send_bg(BgCommand::AuthenticateAccount {
+                                    kind,
                                     endpoint,
                                     token,
                                     is_enterprise,
@@ -3632,20 +3694,25 @@ fn preferences(s: &AppState, t: &GitTheme, tab: SettingsTab) -> El {
         .child(footer)
 }
 
-const GITHUB_API: &str = "https://api.github.com";
+/// Server an account signs in to, for display: `github.com`, `gitlab.example.com`, …
+fn account_server_label(account: &GitAccount) -> String {
+    account
+        .endpoint
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_start_matches("api.")
+        .trim_end_matches('/')
+        .trim_end_matches("/api/v3")
+        .trim_end_matches("/api/v4")
+        .to_string()
+}
 
 fn section_title(t: &GitTheme, label: &str) -> El {
     text(label.to_string()).font(FONT_UI_SEMIBOLD).color(t.text)
 }
 
 fn account_card(t: &GitTheme, account: &GitAccount) -> El {
-    let host = account
-        .endpoint
-        .trim_start_matches("https://")
-        .trim_start_matches("http://")
-        .trim_start_matches("api.")
-        .trim_end_matches("/api/v3")
-        .to_string();
+    let host = account_server_label(account);
     let id = account.id.clone();
     row()
         .key(format!("account-{}", account.login))
@@ -3689,10 +3756,11 @@ fn account_card(t: &GitTheme, account: &GitAccount) -> El {
                 .fill(t.success_bg)
                 .child(icon(&icons::CHECK, 10.0).color(t.success))
                 .child(
-                    text(if account.is_enterprise {
-                        "Enterprise"
-                    } else {
-                        "Signed in"
+                    text(match (account.kind, account.is_enterprise) {
+                        (ForgeKind::GitHub, false) => "GitHub",
+                        (ForgeKind::GitHub, true) => "Enterprise",
+                        (ForgeKind::GitLab, false) => "GitLab",
+                        (ForgeKind::GitLab, true) => "Self-managed",
                     })
                     .font(FONT_SM_SEMIBOLD)
                     .color(t.success),
@@ -3920,7 +3988,11 @@ fn pr_checks(s: &AppState, t: &GitTheme, pr_number: u64) -> El {
         return dialog_card(t, "dialog-checks", "Checks", 520.0)
             .child(dialog_body().child(hint_text(
                 t,
-                format!("Pull request #{pr_number} was not found."),
+                format!(
+                    "{} {}{pr_number} was not found.",
+                    s.ui_forge().pr_noun(),
+                    s.ui_forge().pr_sigil()
+                ),
             )))
             .child(dialog_footer(t).child(close_button(t)));
     };
@@ -3942,10 +4014,13 @@ fn pr_checks(s: &AppState, t: &GitTheme, pr_number: u64) -> El {
         });
     if pr.checks.is_empty() {
         list = list.child(
-            text("No checks have run for this pull request.")
-                .font(FONT_UI)
-                .color(t.text_muted)
-                .padding(8.0),
+            text(format!(
+                "No checks have run for this {}.",
+                s.ui_forge().pr_noun_lower()
+            ))
+            .font(FONT_UI)
+            .color(t.text_muted)
+            .padding(8.0),
         );
     }
     for check in &pr.checks {
@@ -4135,7 +4210,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Merge branch", "⌘⇧M"),
     ("Stash all changes", "⌘⇧S"),
     ("Open in editor", "⌘⇧A"),
-    ("View on GitHub", "⌘⇧G"),
+    ("View repository online", "⌘⇧G"),
     ("Preferences", "⌘,"),
     ("Keyboard shortcuts", "⌘/"),
     ("Undo last commit", "⌘Z"),

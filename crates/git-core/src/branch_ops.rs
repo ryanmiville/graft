@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::git_exec::{self, DEFAULT_TIMEOUT, GitOutput, NETWORK_TIMEOUT};
 use crate::model::{
-    AheadBehind, Branch, BranchKind, ConflictFile, FileStatusKind, GitError, MergeTreePreview,
-    Result, WorktreeInfo,
+    AheadBehind, Branch, BranchKind, ConflictFile, FileStatusKind, ForgeKind, GitError,
+    MergeTreePreview, Result, WorktreeInfo,
 };
 
 /// List all local and remote branches sorted by recency with ahead/behind counts.
@@ -599,9 +599,14 @@ fn paths_match(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Check out a GitHub Pull Request branch (handling fork PRs by fetching refs/pull/<n>/head into pr/<n>).
+/// Check out a pull request (GitHub) or merge request (GitLab) into `pr/<n>` / `mr/<n>`.
+///
+/// GitHub advertises `refs/pull/<n>/head` only for same-repository PRs, so a fork PR is fetched
+/// from the fork by branch name. GitLab keeps `refs/merge-requests/<n>/head` in the target
+/// project for every merge request, forks included, so it always fetches from `origin`.
 pub fn checkout_pull_request(
     repo_path: &Path,
+    kind: ForgeKind,
     number: u64,
     head_ref: &str,
     head_sha: &str,
@@ -613,14 +618,17 @@ pub fn checkout_pull_request(
         return Ok(());
     }
 
-    let branch = format!("pr/{number}");
+    let branch = match kind {
+        ForgeKind::GitHub => format!("pr/{number}"),
+        ForgeKind::GitLab => format!("mr/{number}"),
+    };
     let branch_ref = format!("refs/heads/{branch}");
-    // Skip the network when an earlier checkout already left the PR branch at this head.
+    // Skip the network when an earlier checkout already left the branch at this head.
     if local_branch_sha(repo_path, &branch)?.as_deref() != Some(head_sha) {
-        // refs/pull is advertised only by the base repository; a fork is fetched by branch name.
-        let (remote, source) = match head_repo_clone_url {
-            Some(url) => (url, format!("refs/heads/{head_ref}")),
-            None => ("origin", format!("refs/pull/{number}/head")),
+        let (remote, source) = match (kind, head_repo_clone_url) {
+            (ForgeKind::GitLab, _) => ("origin", format!("refs/merge-requests/{number}/head")),
+            (ForgeKind::GitHub, Some(url)) => (url, format!("refs/heads/{head_ref}")),
+            (ForgeKind::GitHub, None) => ("origin", format!("refs/pull/{number}/head")),
         };
         let refspec = format!("{source}:{branch_ref}");
         git_exec::run_git(repo_path, &["fetch", remote, &refspec], NETWORK_TIMEOUT)?;

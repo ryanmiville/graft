@@ -32,8 +32,8 @@ pub enum GitError {
     AuthRequired { host: String },
     #[error("remote rejected push (pull required)")]
     PushRejectedNeedsPull { stderr: String },
-    #[error("github api error ({status}): {message}")]
-    GitHubApi { status: u16, message: String },
+    #[error("api error ({status}): {message}")]
+    ForgeApi { status: u16, message: String },
     #[error("{0}")]
     Unsupported(String),
     #[error("invalid input: {0}")]
@@ -74,6 +74,38 @@ impl ForgeKind {
         match self {
             ForgeKind::GitHub => "GitHub",
             ForgeKind::GitLab => "GitLab",
+        }
+    }
+
+    /// What the forge calls a proposed change: "Pull Request" / "Merge Request".
+    pub fn pr_noun(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "Pull Request",
+            ForgeKind::GitLab => "Merge Request",
+        }
+    }
+
+    /// Lower-case form for running text ("pull request" / "merge request").
+    pub fn pr_noun_lower(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "pull request",
+            ForgeKind::GitLab => "merge request",
+        }
+    }
+
+    /// Prefix the forge writes before a PR/MR number: `#12` on GitHub, `!12` on GitLab.
+    pub fn pr_sigil(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "#",
+            ForgeKind::GitLab => "!",
+        }
+    }
+
+    /// API root of the public instance.
+    pub fn public_api_endpoint(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "https://api.github.com",
+            ForgeKind::GitLab => "https://gitlab.com/api/v4",
         }
     }
 
@@ -186,14 +218,6 @@ impl Repository {
     /// The hosted repository behind this checkout, on any supported forge.
     pub fn forge_repo(&self) -> Option<ForgeRepo<'_>> {
         self.host.forge_repo()
-    }
-
-    /// GitHub-only view. The PR, checks and "View on GitHub" UI still gate on this until the
-    /// GitLab client and UI labels land.
-    pub fn github_owner_repo(&self) -> Option<(&str, &str)> {
-        self.forge_repo()
-            .filter(|repo| repo.kind == ForgeKind::GitHub)
-            .map(|repo| (repo.owner, repo.name))
     }
 }
 

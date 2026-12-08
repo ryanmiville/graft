@@ -22,6 +22,11 @@ pub fn load_store() -> PersistedStore {
 
     for repo in &mut store.repositories {
         repo.missing = !repo.path.exists();
+        // Re-derive the host from the remote, so repositories saved by older versions pick up
+        // newer detection (GitLab remotes used to be stored as GitHub Enterprise).
+        if let Some(url) = repo.remote_url.as_deref() {
+            repo.host = crate::git_exec::parse_remote_host(url);
+        }
     }
 
     store

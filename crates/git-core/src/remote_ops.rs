@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::git_exec::{self, DEFAULT_TIMEOUT, NETWORK_TIMEOUT};
 use crate::model::{
-    ForkBehavior, GitError, GitProgress, InitRepoOptions, RepoHost, RepoId, Repository, Result,
+    ForgeKind, ForkBehavior, GitError, GitProgress, InitRepoOptions, RepoHost, RepoId, Repository,
+    Result,
 };
 
 /// Fetch from origin (or all remotes) with progress reporting.
@@ -74,7 +75,7 @@ pub fn clone_repository(
     // process listings or git error messages. Nothing is written to .git/config.
     let header = token
         .filter(|_| url.starts_with("https://"))
-        .map(basic_auth_header);
+        .map(|token| basic_auth_header(url, token));
     let mut env: Vec<(&str, &str)> = Vec::new();
     if let Some(header) = header.as_deref() {
         env.push(("GIT_CONFIG_COUNT", "1"));
@@ -176,6 +177,26 @@ pub fn inspect_local_repository(path: &Path) -> Result<Repository> {
 /// Read or update the primary `origin` remote URL.
 pub fn get_origin_url(repo_path: &Path) -> Option<String> {
     run_git_line(repo_path, &["remote", "get-url", "origin"])
+}
+
+/// Point `origin` at a freshly created hosted repository and push the current branch to it
+/// (the last step of Publish Repository on every forge).
+pub fn push_to_new_origin(repo_path: &Path, clone_url: &str) -> Result<()> {
+    let branch = git_exec::run_git(
+        repo_path,
+        &["symbolic-ref", "--short", "HEAD"],
+        git_exec::DEFAULT_TIMEOUT,
+    )?
+    .stdout_str()
+    .trim()
+    .to_string();
+    if branch.is_empty() {
+        return Err(GitError::InvalidInput(
+            "cannot publish a repository without a checked-out branch".to_string(),
+        ));
+    }
+    set_origin_url(repo_path, clone_url)?;
+    push(repo_path, &branch, true, false, false, |_| {})
 }
 
 pub fn set_origin_url(repo_path: &Path, url: &str) -> Result<()> {
@@ -282,12 +303,16 @@ fn sanitize_clone_name(repo_name: &str) -> String {
     }
 }
 
-/// `Authorization: Basic ...` value for an HTTPS clone. GitHub accepts any username
-/// with a token as the password.
-fn basic_auth_header(token: &str) -> String {
+/// `Authorization: Basic ...` value for an HTTPS clone, with the token as the password.
+/// GitHub accepts `x-access-token` as the username; GitLab expects `oauth2`.
+fn basic_auth_header(url: &str, token: &str) -> String {
+    let username = match git_exec::remote_url_host(url).map(git_exec::forge_for_host) {
+        Some((ForgeKind::GitLab, _)) => "oauth2",
+        _ => "x-access-token",
+    };
     format!(
         "Authorization: Basic {}",
-        base64_encode(format!("x-access-token:{token}").as_bytes())
+        base64_encode(format!("{username}:{token}").as_bytes())
     )
 }
 

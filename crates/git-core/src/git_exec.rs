@@ -240,6 +240,11 @@ pub fn parse_remote_host(url: &str) -> RepoHost {
     }
 }
 
+/// Host name of a remote URL (`https://`, `ssh://` or `git@host:` form), without user or port.
+pub fn remote_url_host(url: &str) -> Option<&str> {
+    split_remote_url(url.trim()).map(|(host, _)| host)
+}
+
 /// Which forge a remote host belongs to, and the self-hosted host name (`None` for
 /// github.com / gitlab.com). `gitlab.com` and `gitlab.*` hosts are GitLab; every other host is
 /// assumed to be GitHub or GitHub Enterprise.

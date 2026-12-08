@@ -172,23 +172,7 @@ pub fn publish_repository(
         .read_to_string()
         .map_err(|err| api_error("POST", &url, err))?;
     let created: CreatedRepoResponse = serde_json::from_str(&response_body)?;
-
-    let branch = crate::git_exec::run_git(
-        repo_path,
-        &["symbolic-ref", "--short", "HEAD"],
-        crate::git_exec::DEFAULT_TIMEOUT,
-    )?
-    .stdout_str()
-    .trim()
-    .to_string();
-    if branch.is_empty() {
-        return Err(GitError::InvalidInput(
-            "cannot publish a repository without a checked-out branch".to_string(),
-        ));
-    }
-
-    crate::remote_ops::set_origin_url(repo_path, &created.clone_url)?;
-    crate::remote_ops::push(repo_path, &branch, true, false, false, |_| {})?;
+    crate::remote_ops::push_to_new_origin(repo_path, &created.clone_url)?;
     Ok(created.html_url)
 }
 
@@ -213,7 +197,7 @@ pub fn fetch_autocomplete_items(
     let collaborators: Vec<LoginResponse> =
         match get_json(&agent, &account.token, &collaborators_url) {
             Ok(collaborators) => collaborators,
-            Err(GitError::GitHubApi { status: 403, .. }) => Vec::new(),
+            Err(GitError::ForgeApi { status: 403, .. }) => Vec::new(),
             Err(err) => return Err(err),
         };
 
@@ -408,11 +392,11 @@ fn api_url(account: &GitAccount, path: &str) -> String {
 
 fn api_error(method: &str, url: &str, err: ureq::Error) -> GitError {
     match err {
-        ureq::Error::StatusCode(status) => GitError::GitHubApi {
+        ureq::Error::StatusCode(status) => GitError::ForgeApi {
             status,
             message: format!("{method} {url} failed"),
         },
-        other => GitError::GitHubApi {
+        other => GitError::ForgeApi {
             status: 0,
             message: format!("{method} {url}: {other}"),
         },

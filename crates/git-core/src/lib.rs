@@ -6,6 +6,7 @@ pub mod diff;
 pub mod forge;
 pub mod git_exec;
 pub mod github;
+pub mod gitlab;
 pub mod history;
 pub mod model;
 pub mod persist;
