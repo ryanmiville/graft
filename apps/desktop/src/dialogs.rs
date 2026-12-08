@@ -922,12 +922,9 @@ fn clone_repository(s: &AppState, t: &GitTheme, tab: CloneTab, selected_url: Opt
                         if destination == s.store.prefs.clone_base_dir {
                             destination = destination.join(repo_name_from_url(&url));
                         }
-                        let enterprise_host = clone_url_host(&url).filter(|host| {
-                            !host.eq_ignore_ascii_case("github.com")
-                                && !host.eq_ignore_ascii_case("www.github.com")
-                        });
-                        let token = s
-                            .account_for_host(enterprise_host)
+                        let token = clone_url_host(&url)
+                            .map(git_exec::forge_for_host)
+                            .and_then(|(kind, host)| s.account_for(kind, host.as_deref()))
                             .map(|a| a.token.clone())
                             .filter(|token| !token.is_empty());
                         s.send_bg(BgCommand::CloneRepo {
@@ -4014,10 +4011,13 @@ fn pr_checks(s: &AppState, t: &GitTheme, pr_number: u64) -> El {
         .collect();
     failed_run_ids.sort_unstable();
     failed_run_ids.dedup();
-    let account = s.active_account().cloned();
+    let account = s
+        .selected_repo()
+        .and_then(|r| s.account_for_repo(r))
+        .cloned();
     let target = s.selected_repo().and_then(|r| {
-        r.github_owner_repo()
-            .map(|(owner, name)| (owner.to_string(), name.to_string()))
+        r.forge_repo()
+            .map(|hosted| (hosted.owner.to_string(), hosted.name.to_string()))
     });
     let can_rerun = account.is_some() && target.is_some() && !run_ids.is_empty();
     let failed_account = account.clone();
@@ -4080,10 +4080,13 @@ fn pr_checks(s: &AppState, t: &GitTheme, pr_number: u64) -> El {
 /// Asks GitHub for the head commit's check runs again (the toolbar badge and this list update
 /// when they arrive).
 fn refresh_checks_button(s: &AppState, t: &GitTheme, pr: &PullRequest) -> El {
-    let account = s.active_account().cloned();
+    let account = s
+        .selected_repo()
+        .and_then(|r| s.account_for_repo(r))
+        .cloned();
     let target = s.selected_repo().and_then(|r| {
-        r.github_owner_repo()
-            .map(|(owner, name)| (owner.to_string(), name.to_string()))
+        r.forge_repo()
+            .map(|hosted| (hosted.owner.to_string(), hosted.name.to_string()))
     });
     let sha = pr.head_sha.clone();
     let enabled = account.is_some() && target.is_some();

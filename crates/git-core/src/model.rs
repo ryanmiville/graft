@@ -34,6 +34,8 @@ pub enum GitError {
     PushRejectedNeedsPull { stderr: String },
     #[error("github api error ({status}): {message}")]
     GitHubApi { status: u16, message: String },
+    #[error("{0}")]
+    Unsupported(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
     #[error("i/o error: {0}")]
@@ -52,7 +54,82 @@ pub struct RepoId(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RepoHost {
     GitHub { owner: String, name: String, enterprise_host: Option<String> },
+    /// `namespace` may contain `/` for GitLab subgroups (`group/sub`); `self_managed_host`
+    /// is `None` for GitLab.com.
+    GitLab { namespace: String, name: String, self_managed_host: Option<String> },
     Other,
+}
+
+/// A code-hosting service ("forge") that Graft can talk to beyond plain `git`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ForgeKind {
+    #[default]
+    GitHub,
+    GitLab,
+}
+
+impl ForgeKind {
+    /// Product name for UI labels ("View on GitHub", "View on GitLab").
+    pub fn display_name(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "GitHub",
+            ForgeKind::GitLab => "GitLab",
+        }
+    }
+
+    /// Host of the public SaaS instance (`github.com`, `gitlab.com`).
+    pub fn public_host(self) -> &'static str {
+        match self {
+            ForgeKind::GitHub => "github.com",
+            ForgeKind::GitLab => "gitlab.com",
+        }
+    }
+}
+
+/// Provider-neutral view of a hosted repository: which forge, which instance, and its path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForgeRepo<'a> {
+    pub kind: ForgeKind,
+    /// Owner (GitHub) or full namespace (GitLab, may contain `/`).
+    pub owner: &'a str,
+    pub name: &'a str,
+    /// Self-hosted instance (GitHub Enterprise / self-managed GitLab); `None` for the public host.
+    pub host: Option<&'a str>,
+}
+
+impl ForgeRepo<'_> {
+    /// Host the repository lives on, falling back to the forge's public host.
+    pub fn web_host(&self) -> &str {
+        self.host.unwrap_or(self.kind.public_host())
+    }
+}
+
+impl RepoHost {
+    pub fn forge_repo(&self) -> Option<ForgeRepo<'_>> {
+        match self {
+            RepoHost::GitHub {
+                owner,
+                name,
+                enterprise_host,
+            } => Some(ForgeRepo {
+                kind: ForgeKind::GitHub,
+                owner,
+                name,
+                host: enterprise_host.as_deref(),
+            }),
+            RepoHost::GitLab {
+                namespace,
+                name,
+                self_managed_host,
+            } => Some(ForgeRepo {
+                kind: ForgeKind::GitLab,
+                owner: namespace,
+                name,
+                host: self_managed_host.as_deref(),
+            }),
+            RepoHost::Other => None,
+        }
+    }
 }
 
 /// Fork workflow preference (mirrors GitHub Desktop Repository Settings -> Fork Behavior).
@@ -100,15 +177,23 @@ impl Repository {
         match &self.host {
             RepoHost::GitHub { enterprise_host: Some(h), .. } => h.clone(),
             RepoHost::GitHub { enterprise_host: None, .. } => "GitHub.com".to_string(),
+            RepoHost::GitLab { self_managed_host: Some(h), .. } => h.clone(),
+            RepoHost::GitLab { self_managed_host: None, .. } => "GitLab.com".to_string(),
             RepoHost::Other => "Other".to_string(),
         }
     }
 
+    /// The hosted repository behind this checkout, on any supported forge.
+    pub fn forge_repo(&self) -> Option<ForgeRepo<'_>> {
+        self.host.forge_repo()
+    }
+
+    /// GitHub-only view. The PR, checks and "View on GitHub" UI still gate on this until the
+    /// GitLab client and UI labels land.
     pub fn github_owner_repo(&self) -> Option<(&str, &str)> {
-        match &self.host {
-            RepoHost::GitHub { owner, name, .. } => Some((owner.as_str(), name.as_str())),
-            RepoHost::Other => None,
-        }
+        self.forge_repo()
+            .filter(|repo| repo.kind == ForgeKind::GitHub)
+            .map(|repo| (repo.owner, repo.name))
     }
 }
 
@@ -520,7 +605,7 @@ pub struct UndoCommitInfo {
     pub timestamp: i64,
 }
 
-/// GitHub account (GitHub.com or GitHub Enterprise).
+/// Forge account (GitHub.com, GitHub Enterprise, GitLab.com or self-managed GitLab).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitAccount {
     pub id: String,
@@ -532,7 +617,11 @@ pub struct GitAccount {
     /// Token kept in memory / keychain; redacted in Debug.
     #[serde(default)]
     pub token: String,
+    /// True for a self-hosted instance (GitHub Enterprise / self-managed GitLab).
     pub is_enterprise: bool,
+    /// Older saved accounts have no `kind`; they are all GitHub.
+    #[serde(default)]
+    pub kind: ForgeKind,
 }
 
 impl std::fmt::Debug for GitAccount {
@@ -545,6 +634,7 @@ impl std::fmt::Debug for GitAccount {
             .field("endpoint", &self.endpoint)
             .field("token", &"<redacted>")
             .field("is_enterprise", &self.is_enterprise)
+            .field("kind", &self.kind)
             .finish()
     }
 }

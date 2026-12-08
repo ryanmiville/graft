@@ -143,7 +143,7 @@ pub fn inspect_local_repository(path: &Path) -> Result<Repository> {
     let canonical = std::fs::canonicalize(&repo_path).unwrap_or_else(|_| repo_path.clone());
     let remote_url = get_origin_url(&repo_path);
     let host = match remote_url.as_deref() {
-        Some(url) => git_exec::parse_github_remote(url),
+        Some(url) => git_exec::parse_remote_host(url),
         None => RepoHost::Other,
     };
     let name = repo_path

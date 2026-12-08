@@ -9,8 +9,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AutocompleteItem, CheckRun, CheckStatus, GitAccount, GitError, PublishRepoOptions, PullRequest,
-    RemoteRepoInfo, Result,
+    AutocompleteItem, CheckRun, CheckStatus, ForgeKind, GitAccount, GitError, PublishRepoOptions,
+    PullRequest, RemoteRepoInfo, Result,
 };
 
 /// Discover an authenticated GitHub account from `gh auth token` if available.
@@ -44,6 +44,7 @@ pub fn authenticate_token(endpoint: &str, token: &str, is_enterprise: bool) -> R
         avatar_url,
         token: token.to_string(),
         is_enterprise,
+        kind: ForgeKind::GitHub,
     })
 }
 

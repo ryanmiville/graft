@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::model::{GitError, GitProgress, RepoHost, Result};
+use crate::model::{ForgeKind, GitError, GitProgress, RepoHost, Result};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -198,28 +198,61 @@ pub fn resolve_toplevel(path: &Path) -> Result<std::path::PathBuf> {
     Ok(std::path::PathBuf::from(toplevel))
 }
 
-/// Parse owner/repo from a GitHub HTTPS or SSH remote URL.
-pub fn parse_github_remote(url: &str) -> crate::model::RepoHost {
+/// Work out which forge (if any) hosts a remote URL, and the repository's path on it.
+///
+/// See `forge_for_host` for how the forge is chosen. GitLab paths may nest subgroups
+/// (`group/sub/project`); GitHub paths must be exactly `owner/name`.
+pub fn parse_remote_host(url: &str) -> RepoHost {
     let Some((host, path)) = split_remote_url(url.trim()) else {
         return RepoHost::Other;
     };
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let mut segments = path.split('/').filter(|segment| !segment.is_empty());
-    let (Some(owner), Some(name), None) = (segments.next(), segments.next(), segments.next())
-    else {
-        return RepoHost::Other;
-    };
-    let enterprise_host = if host.eq_ignore_ascii_case("github.com") {
-        None
-    } else {
-        Some(host.to_string())
-    };
-    RepoHost::GitHub {
-        owner: owner.to_string(),
-        name: name.to_string(),
-        enterprise_host,
+    let segments: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+
+    match forge_for_host(host) {
+        (ForgeKind::GitLab, self_managed_host) => {
+            let Some((name, namespace)) = segments.split_last() else {
+                return RepoHost::Other;
+            };
+            if namespace.is_empty() {
+                return RepoHost::Other;
+            }
+            RepoHost::GitLab {
+                namespace: namespace.join("/"),
+                name: (*name).to_string(),
+                self_managed_host,
+            }
+        }
+        (ForgeKind::GitHub, enterprise_host) => {
+            let [owner, name] = segments.as_slice() else {
+                return RepoHost::Other;
+            };
+            RepoHost::GitHub {
+                owner: (*owner).to_string(),
+                name: (*name).to_string(),
+                enterprise_host,
+            }
+        }
     }
+}
+
+/// Which forge a remote host belongs to, and the self-hosted host name (`None` for
+/// github.com / gitlab.com). `gitlab.com` and `gitlab.*` hosts are GitLab; every other host is
+/// assumed to be GitHub or GitHub Enterprise.
+pub fn forge_for_host(host: &str) -> (ForgeKind, Option<String>) {
+    let lower = host.to_ascii_lowercase();
+    let bare = lower.strip_prefix("www.").unwrap_or(&lower);
+    let kind = if bare == ForgeKind::GitLab.public_host() || bare.starts_with("gitlab.") {
+        ForgeKind::GitLab
+    } else {
+        ForgeKind::GitHub
+    };
+    let self_hosted = (bare != kind.public_host()).then(|| host.to_string());
+    (kind, self_hosted)
 }
 
 /// Build a `git` command with the safe environment and UTF-8-preserving quoting.
@@ -527,5 +560,64 @@ fn redact_arg(arg: &str) -> &str {
         "<redacted>"
     } else {
         arg
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn github_remotes() {
+        let expected = RepoHost::GitHub {
+            owner: "anomalyco".into(),
+            name: "graft".into(),
+            enterprise_host: None,
+        };
+        assert_eq!(
+            parse_remote_host("https://github.com/anomalyco/graft.git"),
+            expected
+        );
+        assert_eq!(
+            parse_remote_host("git@github.com:anomalyco/graft.git"),
+            expected
+        );
+        assert_eq!(
+            parse_remote_host("https://ghe.corp.example/team/tool"),
+            RepoHost::GitHub {
+                owner: "team".into(),
+                name: "tool".into(),
+                enterprise_host: Some("ghe.corp.example".into()),
+            }
+        );
+        assert_eq!(
+            parse_remote_host("https://github.com/a/b/c"),
+            RepoHost::Other
+        );
+        assert_eq!(forge_for_host("www.github.com"), (ForgeKind::GitHub, None));
+    }
+
+    #[test]
+    fn gitlab_remotes() {
+        assert_eq!(
+            parse_remote_host("git@gitlab.com:group/sub/project.git"),
+            RepoHost::GitLab {
+                namespace: "group/sub".into(),
+                name: "project".into(),
+                self_managed_host: None,
+            }
+        );
+        assert_eq!(
+            parse_remote_host("https://gitlab.example.com/team/app"),
+            RepoHost::GitLab {
+                namespace: "team".into(),
+                name: "app".into(),
+                self_managed_host: Some("gitlab.example.com".into()),
+            }
+        );
+        assert_eq!(
+            parse_remote_host("https://gitlab.com/project"),
+            RepoHost::Other
+        );
     }
 }

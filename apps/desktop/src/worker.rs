@@ -1112,7 +1112,7 @@ fn run_command(
             account,
             repo_path,
             opts,
-        } => match github::publish_repository(&account, &repo_path, &opts) {
+        } => match forge::for_account(&account).publish_repository(&account, &repo_path, &opts) {
             Ok(_url) => {
                 if let Ok(repo) = remote_ops::inspect_local_repository(&repo_path) {
                     events.send(BgEvent::RepoAdded(repo));
@@ -1146,21 +1146,29 @@ fn run_command(
             endpoint,
             token,
             is_enterprise,
-        } => match github::authenticate_token(&endpoint, &token, is_enterprise) {
+        } => match forge::forge(ForgeKind::GitHub).authenticate_token(
+            &endpoint,
+            &token,
+            is_enterprise,
+        ) {
             Ok(account) => events.send(BgEvent::AccountDiscovered(account)),
             Err(err) => events.send(failure(&err)),
         },
-        BgCommand::FetchRemoteRepos { account } => match github::list_user_repos(&account) {
-            Ok(repos) => events.send(BgEvent::RemoteReposLoaded(repos)),
-            Err(err) => events.send(failure(&err)),
-        },
+        BgCommand::FetchRemoteRepos { account } => {
+            match forge::for_account(&account).list_user_repos(&account) {
+                Ok(repos) => events.send(BgEvent::RemoteReposLoaded(repos)),
+                Err(err) => events.send(failure(&err)),
+            }
+        }
         BgCommand::FetchPullRequests {
             account,
             owner,
             repo,
         } => {
             // Metadata refreshes run in the background; a failure must not toast over the user.
-            if let Ok(pulls) = github::list_pull_requests(&account, &owner, &repo) {
+            if let Ok(pulls) =
+                forge::for_account(&account).list_pull_requests(&account, &owner, &repo)
+            {
                 events.send(BgEvent::PullRequestsLoaded(pulls));
             }
         }
@@ -1169,7 +1177,7 @@ fn run_command(
             owner,
             repo,
             sha,
-        } => match github::list_check_runs(&account, &owner, &repo, &sha) {
+        } => match forge::for_account(&account).list_check_runs(&account, &owner, &repo, &sha) {
             Ok(runs) => events.send(BgEvent::CheckRunsLoaded { sha, runs }),
             Err(err) => events.send(failure(&err)),
         },
@@ -1182,7 +1190,13 @@ fn run_command(
         } => {
             report(
                 events,
-                github::rerun_workflow(&account, &owner, &repo, run_id, failed_only),
+                forge::for_account(&account).rerun_workflow(
+                    &account,
+                    &owner,
+                    &repo,
+                    run_id,
+                    failed_only,
+                ),
                 "Re-ran workflow",
             );
         }
@@ -1191,7 +1205,9 @@ fn run_command(
             owner,
             repo,
         } => {
-            if let Ok(items) = github::fetch_autocomplete_items(&account, &owner, &repo) {
+            if let Ok(items) =
+                forge::for_account(&account).fetch_autocomplete_items(&account, &owner, &repo)
+            {
                 events.send(BgEvent::AutocompleteLoaded(items));
             }
         }

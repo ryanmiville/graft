@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 
 use git_core::{
-    AutocompleteItem, CoAuthor, FileChange, FileStatusKind, LineSelection, RepoHost,
-    UndoCommitInfo, github, persist,
+    AutocompleteItem, CoAuthor, FileChange, FileStatusKind, LineSelection, UndoCommitInfo, forge,
+    persist,
 };
 use rune::{
     Color, Cursor, El, GrowthSpec, Icon, Key, KeyEvent, Mods, PointerPress, ScrollSpec, Transition,
@@ -1384,18 +1384,10 @@ fn toggle_stash(s: &mut AppState) {
 
 fn create_pull_request_url(s: &AppState) -> Option<String> {
     let repo = s.selected_repo()?;
-    let (owner, name) = repo.github_owner_repo()?;
-    let enterprise_host = match &repo.host {
-        RepoHost::GitHub {
-            enterprise_host, ..
-        } => enterprise_host.as_deref(),
-        RepoHost::Other => None,
-    };
-    Some(github::web_compare_url(
-        owner,
-        name,
+    let hosted = repo.forge_repo()?;
+    Some(forge::for_repo(&hosted).web_compare_url(
+        &hosted,
         s.current_branch_name(),
         Some(repo.default_branch.as_str()),
-        enterprise_host,
     ))
 }

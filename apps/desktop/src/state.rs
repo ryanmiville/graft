@@ -915,13 +915,15 @@ impl AppState {
         }
     }
 
-    /// Fetch GitHub PRs and issue/collaborator autocomplete on explicit triggers (repo open / PR tab).
+    /// Fetch pull requests and issue/collaborator autocomplete on explicit triggers (repo open /
+    /// PR tab), using the account that belongs to the repository's forge.
     pub fn request_github_metadata(&self) {
         if self.fixture_mode {
             return;
         }
-        if let (Some(acc), Some(repo)) = (self.active_account(), self.selected_repo())
-            && let Some((owner, name)) = repo.github_owner_repo()
+        if let Some(repo) = self.selected_repo()
+            && let Some(acc) = self.account_for_repo(repo)
+            && let Some(ForgeRepo { owner, name, .. }) = repo.forge_repo()
         {
             self.send_bg(BgCommand::FetchPullRequests {
                 account: acc.clone(),
@@ -936,21 +938,23 @@ impl AppState {
         }
     }
 
-    /// Find an authenticated account whose endpoint matches `enterprise_host` (or GitHub.com).
-    pub fn account_for_host(&self, enterprise_host: Option<&str>) -> Option<&GitAccount> {
-        if let Some(h) = enterprise_host {
+    /// Find a signed-in account on forge `kind` whose endpoint matches the self-hosted `host`,
+    /// or the public instance (github.com / gitlab.com) when `host` is `None`.
+    pub fn account_for(&self, kind: ForgeKind, host: Option<&str>) -> Option<&GitAccount> {
+        let mut accounts = self.store.accounts.iter().filter(|a| a.kind == kind);
+        if let Some(h) = host {
             let h_low = h.to_ascii_lowercase();
-            self.store
-                .accounts
-                .iter()
-                .find(|a| a.is_enterprise && a.endpoint.to_ascii_lowercase().contains(&h_low))
+            accounts.find(|a| a.is_enterprise && a.endpoint.to_ascii_lowercase().contains(&h_low))
         } else {
-            self.store
-                .accounts
-                .iter()
-                .find(|a| !a.is_enterprise)
-                .or_else(|| self.store.accounts.first())
+            let mut public = accounts.clone().filter(|a| !a.is_enterprise);
+            public.next().or_else(|| accounts.next())
         }
+    }
+
+    /// The account to use for API calls about `repo`, if it is hosted and one is signed in.
+    pub fn account_for_repo(&self, repo: &Repository) -> Option<&GitAccount> {
+        let hosted = repo.forge_repo()?;
+        self.account_for(hosted.kind, hosted.host)
     }
 
     pub fn clear_modal_fields(&mut self) {
@@ -1195,12 +1199,8 @@ impl AppState {
             }
             ContextMenuAction::ViewCommitOnGitHub(sha) => {
                 if let Some(repo) = self.selected_repo()
-                    && let Some((o, n)) = repo.github_owner_repo() {
-                        let ent = match &repo.host {
-                            RepoHost::GitHub { enterprise_host, .. } => enterprise_host.as_deref(),
-                            RepoHost::Other => None,
-                        };
-                        let url = github::web_commit_url(o, n, &sha, ent);
+                    && let Some(hosted) = repo.forge_repo() {
+                        let url = forge::for_repo(&hosted).web_commit_url(&hosted, &sha);
                         open_external_url(&url);
                     }
             }
@@ -1405,22 +1405,14 @@ impl AppState {
             }
             ContextMenuAction::ViewRepoOnGitHub => {
                 if let Some(repo) = self.selected_repo()
-                    && let Some((o, n)) = repo.github_owner_repo() {
-                        let ent = match &repo.host {
-                            RepoHost::GitHub { enterprise_host, .. } => enterprise_host.as_deref(),
-                            RepoHost::Other => None,
-                        };
-                        open_external_url(&github::web_repo_url(o, n, ent));
+                    && let Some(hosted) = repo.forge_repo() {
+                        open_external_url(&forge::for_repo(&hosted).web_repo_url(&hosted));
                     }
             }
             ContextMenuAction::CreateIssueOnGitHub => {
                 if let Some(repo) = self.selected_repo()
-                    && let Some((o, n)) = repo.github_owner_repo() {
-                        let ent = match &repo.host {
-                            RepoHost::GitHub { enterprise_host, .. } => enterprise_host.as_deref(),
-                            RepoHost::Other => None,
-                        };
-                        open_external_url(&github::web_new_issue_url(o, n, ent));
+                    && let Some(hosted) = repo.forge_repo() {
+                        open_external_url(&forge::for_repo(&hosted).web_new_issue_url(&hosted));
                     }
             }
             ContextMenuAction::OpenCloneDialog => {
@@ -1465,6 +1457,7 @@ impl AppState {
             avatar_url: None,
             token: String::new(),
             is_enterprise: false,
+            kind: ForgeKind::GitHub,
         }];
         let repo_id = RepoId("anomalyco/graft".into());
         self.store.repositories = vec![
